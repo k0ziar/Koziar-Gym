@@ -19,7 +19,7 @@ if (!deviceId) {
     localStorage.setItem('koziar_device_id', deviceId);
 }
 
-var currentMode = 'basic'; // basic / pro / edit
+var currentMode = 'basic'; // basic / edit
 var editView = 'visual';
 var hotInstance = null;
 var tempExcelData = null;
@@ -339,17 +339,6 @@ async function refreshPlansFromCloud() {
     }
 }
 
-function toggleViewMode() {
-    if (currentMode === 'edit') return;
-    if (!isAdmin && isClassicPlan(currentPlan)) {
-        alert("Klasyki są zablokowane. Odblokuj plan, aby przełączać tryby.");
-        return;
-    }
-    currentMode = (currentMode === 'basic') ? 'pro' : 'basic';
-    updateNavButtons();
-    setMode(currentMode);
-}
-
 function toggleEditMode() {
     if (currentMode === 'edit') return;
     if (!isAdmin && isClassicPlan(currentPlan)) {
@@ -357,11 +346,6 @@ function toggleEditMode() {
         return;
     }
     setMode('edit');
-}
-
-function updateNavButtons() {
-    const lbl = document.getElementById('lblToggleMode');
-    if (lbl) lbl.innerText = currentMode === 'pro' ? 'PRO' : 'BASIC';
 }
 
 function deleteCurrentPlan() {
@@ -633,8 +617,6 @@ function setMode(mode) {
     }
 
     currentMode = mode;
-    updateNavButtons();
-
     const gymView = document.getElementById('gymView');
     const editArea = document.getElementById('editArea');
     const notesContainer = document.getElementById('notesContainer');
@@ -1141,6 +1123,40 @@ function updateCellDirectly(rowIndex, colIndex, value) {
     renderGymView();
 }
 
+function findSubSetRowIndex(sheetData, parentRowIndex, setIdx) {
+    const parentNr = String(sheetData[parentRowIndex]?.[0] || '');
+    const targetNr = `${parentNr}.${setIdx + 1}`;
+
+    for (let i = parentRowIndex + 1; i < sheetData.length; i++) {
+        const rowNr = String(sheetData[i]?.[0] || '');
+        if (rowNr === targetNr) return i;
+        if (rowNr && !rowNr.includes('.')) break;
+    }
+    return -1;
+}
+
+function updateExerciseNotesDirectly(rowIndex, value) {
+    if (historyView) return;
+    ensurePlanEditable();
+    const sheetData = plans[currentPlan].data;
+    let headerRowIndex = rowIndex - 1;
+
+    while (headerRowIndex >= 0 && !isHeaderRow(sheetData[headerRowIndex])) {
+        headerRowIndex--;
+    }
+    if (headerRowIndex < 0) return;
+
+    const headerRow = sheetData[headerRowIndex];
+    let notesColIdx = headerRow.findIndex(cell => ['NOTATKI', 'UWAGI'].includes(String(cell || '').trim().toUpperCase()));
+    if (notesColIdx === -1) {
+        notesColIdx = sheetData.reduce((maxLength, row) => Math.max(maxLength, row?.length || 0), 0);
+        headerRow[notesColIdx] = 'NOTATKI';
+    }
+
+    sheetData[rowIndex][notesColIdx] = value;
+    saveAll();
+}
+
 function updateSubSetCellDirectly(parentRowIndex, setIdx, headerName, value) {
     if (historyView) return;
     ensurePlanEditable();
@@ -1153,14 +1169,7 @@ function updateSubSetCellDirectly(parentRowIndex, setIdx, headerName, value) {
     const colIdx = headers.find(h => h.name === headerName)?.colIdx;
     if (colIdx === undefined) return;
 
-    let subRowIndex = -1;
-    for (let i = parentRowIndex + 1; i < sheetData.length; i++) {
-        if (sheetData[i][0] === targetNr) {
-            subRowIndex = i;
-            break;
-        }
-        if (sheetData[i][0] && !String(sheetData[i][0]).includes('.')) break;
-    }
+    const subRowIndex = findSubSetRowIndex(sheetData, parentRowIndex, setIdx);
 
     if (subRowIndex !== -1) {
         sheetData[subRowIndex][colIdx] = value;
@@ -1290,10 +1299,11 @@ function renderGymView() {
     if (editButton) editButton.disabled = isArchiveView;
     const { days, headers } = parseSheetToStructure(planData);
 
-    const activeHeaders = currentMode === 'basic' 
-        ? headers.filter(h => ['S','P','KG'].includes(h.name.toUpperCase())) 
-        : headers;
-
+    const mainHeaders = headers.filter(h => ['S', 'P', 'KG'].includes(h.name.toUpperCase()));
+    const setHeaders = headers.filter(h =>
+        h.name.toUpperCase() !== 'S' &&
+        !['NOTATKI', 'UWAGI'].includes(h.name.trim().toUpperCase())
+    );
     const isReadOnlyAttr = isLockedClassic || isArchiveView ? 'readonly' : '';
     const isCheckDisabled = isLockedClassic || isArchiveView ? 'disabled' : '';
 
@@ -1320,14 +1330,14 @@ function renderGymView() {
             </div>
             
             ${!day.isRest ? `
-            <div class="table-wrapper ${currentMode === 'basic' ? 'basic-table-wrapper' : ''}">
-                <div class="table-grid ${currentMode === 'basic' ? 'basic-table-grid' : ''}" ${currentMode === 'basic' ? `style="--basic-data-columns:${activeHeaders.length}"` : ''}>
+            <div class="table-wrapper basic-table-wrapper">
+                <div class="table-grid basic-table-grid" style="--basic-data-columns:${mainHeaders.length}">
                     <div class="row-grid row-header">
-                        ${currentMode === 'pro' ? '<div class="col-cell expand-col"></div>' : ''}
                         <div class="col-cell check-col">✔</div>
                         <div class="col-cell nr-col">Nr</div>
                         <div class="col-cell name-col">Ćwiczenie</div>
-                        ${activeHeaders.map(h => `<div class="col-cell">${escapeHtml(h.name)}</div>`).join('')}
+                        ${mainHeaders.map(h => `<div class="col-cell">${escapeHtml(h.name)}</div>`).join('')}
+                        <div class="col-cell expand-col"></div>
                     </div>
 
                     ${day.exercises.map((ex, ei) => {
@@ -1337,16 +1347,14 @@ function renderGymView() {
                         const isExpanded = expandedExercises[key];
                         const mainChecked = viewChecks[key]?.main || false;
                         const count = parseInt(ex.data['S']?.val || ex.data['s']?.val) || 1;
+                        const exerciseNotesHeader = headers.find(h =>
+                            ['NOTATKI', 'UWAGI'].includes(h.name.trim().toUpperCase()) &&
+                            ex.data[h.name]
+                        );
+                        const exerciseNotes = exerciseNotesHeader ? (ex.data[exerciseNotesHeader.name].val || '') : '';
 
                         return `
                             <div class="row-grid ${mainChecked ? 'done' : ''}">
-                                ${currentMode === 'pro' ? `
-                                <div class="col-cell expand-col">
-                                    <button class="btn-expand" onclick="toggleExpand(${inlineStringArgument(key)})">
-                                        <i data-lucide="${isExpanded ? 'chevron-down' : 'chevron-right'}" style="width:14px"></i>
-                                    </button>
-                                </div>` : ''}
-                                
                                 <div class="col-cell check-col">
                                     <input type="checkbox" ${mainChecked ? 'checked' : ''} ${isCheckDisabled} onchange="toggleCheck(${inlineStringArgument(key)}, 'main', this.checked, ${count})">
                                 </div>
@@ -1356,7 +1364,7 @@ function renderGymView() {
                                 <div class="col-cell name-col">
                                     <textarea class="cell-input name-input" rows="1" ${isReadOnlyAttr} onchange="updateCellDirectly(${ex.rowIndex}, 1, this.value)">${escapeHtml(ex.name)}</textarea>
                                 </div>
-                                ${activeHeaders.map(h => {
+                                ${mainHeaders.map(h => {
                                     const cellData = ex.data[h.name] || { val: '', colIdx: h.colIdx };
                                     return `
                                         <div class="col-cell">
@@ -1364,44 +1372,57 @@ function renderGymView() {
                                         </div>
                                     `;
                                 }).join('')}
+                                <div class="col-cell expand-col">
+                                    <button type="button" class="btn-expand" aria-label="${isExpanded ? 'Zwiń' : 'Rozwiń'} serie ćwiczenia ${escapeHtml(ex.name)}" aria-expanded="${Boolean(isExpanded)}" onclick="toggleExpand(${inlineStringArgument(key)})">
+                                        <i data-lucide="${isExpanded ? 'chevron-down' : 'chevron-right'}" style="width:16px"></i>
+                                    </button>
+                                </div>
                             </div>
 
-                            ${(isExpanded && currentMode === 'pro') ? Array.from({length: count}).map((_, s) => {
-                                const subChecked = viewChecks[key]?.[`sub_${s}`] || false;
-                                const subNr = `${ex.nr}.${s+1}`;
-
-                                let existingSubRow = null;
-                                for (let rowIndex = ex.rowIndex + 1; rowIndex < planData.length; rowIndex++) {
-                                    const row = planData[rowIndex];
-                                    if (!row) continue;
-                                    const rowNr = String(row[0] || '');
-                                    if (rowNr === subNr) {
-                                        existingSubRow = row;
-                                        break;
-                                    }
-                                    if (rowNr && !rowNr.includes('.')) break;
-                                }
-
-                                return `
-                                    <div class="row-grid sub-row ${subChecked ? 'done' : ''}">
-                                        <div class="col-cell expand-col"></div>
-                                        <div class="col-cell check-col">
-                                            <input type="checkbox" ${subChecked ? 'checked' : ''} ${isCheckDisabled} onchange="toggleCheck(${inlineStringArgument(key)}, 'sub_${s}', this.checked, ${count})">
+                            ${isExpanded ? `
+                            <div class="exercise-details">
+                                <div class="exercise-details-scroll" tabindex="0" aria-label="Serie i parametry ćwiczenia ${escapeHtml(ex.name)}">
+                                    <div class="exercise-details-grid" style="--detail-data-columns:${setHeaders.length}">
+                                        <div class="exercise-detail-row exercise-detail-header">
+                                            <div>✔</div>
+                                            <div>Seria</div>
+                                            ${setHeaders.map(h => `<div>${escapeHtml(h.name)}</div>`).join('')}
                                         </div>
-                                        <div class="col-cell nr-col" style="font-size:10px;">${escapeHtml(subNr)}</div>
-                                        <div class="col-cell name-col" style="font-size:11px; color:var(--text-dim);">Seria ${s+1}</div>${activeHeaders.map(h => {
-                                            if (h.name.toUpperCase() === 'S') return `<div class="col-cell" style="color:var(--text-dim);">-</div>`;
-                                            let subVal = existingSubRow ? (existingSubRow[h.colIdx] ?? '') : '';
-                                            if (subVal === 'null' || subVal === null || subVal === undefined) subVal = '';
+                                        ${Array.from({length: count}).map((_, s) => {
+                                            const subChecked = viewChecks[key]?.[`sub_${s}`] || false;
+                                            const subNr = `${ex.nr}.${s+1}`;
+                                            const existingSubRowIndex = findSubSetRowIndex(planData, ex.rowIndex, s);
+                                            const existingSubRow = existingSubRowIndex === -1 ? null : planData[existingSubRowIndex];
+
                                             return `
-                                                <div class="col-cell">
-                                                    <input type="text" class="cell-input" value="${escapeHtml(subVal)}" ${isReadOnlyAttr} placeholder="-" onchange="updateSubSetCellDirectly(${ex.rowIndex}, ${s}, ${inlineStringArgument(h.name)}, this.value)">
+                                                <div class="exercise-detail-row sub-row ${subChecked ? 'done' : ''}">
+                                                    <div class="exercise-set-check">
+                                                        <input type="checkbox" ${subChecked ? 'checked' : ''} ${isCheckDisabled} onchange="toggleCheck(${inlineStringArgument(key)}, 'sub_${s}', this.checked, ${count})">
+                                                    </div>
+                                                    <div class="exercise-set-label"><span>${escapeHtml(subNr)}</span><small>Seria ${s+1}</small></div>
+                                                    ${setHeaders.map(h => {
+                                                        const setValue = existingSubRow?.[h.colIdx];
+                                                        const prescribedValue = ex.rawRow[h.colIdx];
+                                                        const subVal = setValue !== null && setValue !== undefined && setValue !== '' && setValue !== 'null'
+                                                            ? setValue
+                                                            : (prescribedValue === null || prescribedValue === undefined || prescribedValue === 'null' ? '' : prescribedValue);
+                                                        return `
+                                                            <div class="exercise-set-value">
+                                                                <input type="text" class="cell-input" value="${escapeHtml(subVal)}" ${isReadOnlyAttr} placeholder="-" onchange="updateSubSetCellDirectly(${ex.rowIndex}, ${s}, ${inlineStringArgument(h.name)}, this.value)">
+                                                            </div>
+                                                        `;
+                                                    }).join('')}
                                                 </div>
                                             `;
                                         }).join('')}
                                     </div>
-                                `;
-                            }).join('') : ''}
+                                </div>
+                                ${setHeaders.length > 2 ? '<p class="exercise-details-hint">Przesuń w bok, aby zobaczyć wszystkie parametry serii.</p>' : ''}
+                                <label class="exercise-notes-label">
+                                    <span>NOTATKI DO ĆWICZENIA</span>
+                                    <textarea class="exercise-notes-input" rows="2" placeholder="Dodaj notatki do tego ćwiczenia..." ${isReadOnlyAttr} onchange="updateExerciseNotesDirectly(${ex.rowIndex}, this.value)">${escapeHtml(exerciseNotes)}</textarea>
+                                </label>
+                            </div>` : ''}
                         `;
                     }).join('')}
                 </div>
@@ -1410,7 +1431,7 @@ function renderGymView() {
     `;
     }).join('');
 
-    if (currentMode === 'basic') fitBasicExerciseNames();
+    fitBasicExerciseNames();
     if (window.lucide) lucide.createIcons();
 }
 
