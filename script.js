@@ -24,6 +24,7 @@ var editView = 'visual';
 var hotInstance = null;
 var tempExcelData = null;
 var expandedExercises = {};
+var editModeScrollAnchor = null;
 
 var unlockedKeys = JSON.parse(localStorage.getItem('koziar_unlocked_keys')) || [];
 var hiddenPlans = JSON.parse(localStorage.getItem('koziar_hidden_plans')) || [];
@@ -91,6 +92,13 @@ function fitBasicExerciseNames() {
     document.querySelectorAll('.basic-table-grid .name-input').forEach(input => {
         input.style.height = 'auto';
         input.style.height = `${input.scrollHeight + 2}px`;
+    });
+}
+
+function updateExerciseDetailHints() {
+    document.querySelectorAll('.exercise-details-scroll').forEach(scroller => {
+        const hint = scroller.closest('.exercise-details')?.querySelector('.exercise-details-hint');
+        if (hint) hint.hidden = scroller.scrollWidth <= scroller.clientWidth + 1;
     });
 }
 
@@ -345,6 +353,7 @@ function toggleEditMode() {
         alert("Klasyki są w trybie podglądu. Kliknij 'Odblokuj plan', aby stworzyć edytowalną kopię.");
         return;
     }
+    editModeScrollAnchor = getScrollAnchor('basic');
     setMode('edit');
 }
 
@@ -497,7 +506,8 @@ function importPlanData(suggestedName, notes, data) {
 }
 
 function handleImportOrKey() {
-    const val = document.getElementById("importInputVal").value.trim();
+    const rawValue = document.getElementById("importInputVal").value;
+    const val = rawValue.trim();
     if (!val) return;
 
     if (val === ADMIN_PIN) {
@@ -506,13 +516,23 @@ function handleImportOrKey() {
         return;
     }
 
-    if (val.includes("\t") || val.includes("\n")) {
-        const lines = val.split("\n");
+    const importText = rawValue.replace(/^\uFEFF/, '').replace(/\r\n?/g, "\n");
+    if (importText.includes("\t") || importText.includes("\n")) {
+        const lines = importText.split("\n");
         let notes = "";
         let data = [];
+        let invalidNotes = false;
 
         lines.forEach(l => {
-            if (l.startsWith("!!NOTES!!")) {
+            if (l.startsWith("!!NOTES_V2!!")) {
+                try {
+                    const parsedNotes = JSON.parse(l.split("\t").slice(1).join("\t"));
+                    if (typeof parsedNotes === 'string') notes = parsedNotes;
+                    else invalidNotes = true;
+                } catch {
+                    invalidNotes = true;
+                }
+            } else if (l.startsWith("!!NOTES!!")) {
                 const parts = l.split("\t");
                 notes = parts[1] ? parts[1].replace(/\[BR\]/g, "\n") : "";
             } else if (l.trim() !== "") {
@@ -520,6 +540,10 @@ function handleImportOrKey() {
             }
         });
 
+        if (invalidNotes) {
+            alert("Nie udało się odczytać notatek z importowanego planu.");
+            return;
+        }
         importPlanData("Importowany Plan", notes, data);
     } else {
         if (!unlockedKeys.includes(val)) {
@@ -537,7 +561,7 @@ function openExport() {
     const p = plans[currentPlan];
     if (!p) return;
 
-    let lines = [`!!NOTES!!\t${(p.notes || "").replace(/\n/g, "[BR]")}`];
+    let lines = [`!!NOTES_V2!!\t${JSON.stringify(p.notes || "")}`];
     (p.data || []).forEach(r => lines.push((r || []).map(cell => (cell === null || cell === undefined || cell === "null") ? "" : cell).join("\t")));
     
     document.getElementById("exportText").value = lines.join("\n");
@@ -604,6 +628,152 @@ function saveNotes() {
     }
 }
 
+function getScrollAnchor(view) {
+    const root = document.getElementById(view === 'edit' ? 'visualEditorContainer' : 'gymView');
+    const daySelector = view === 'edit' ? '.visual-day-card' : '.day-card';
+    const dayCards = Array.from(root?.querySelectorAll(daySelector) || []);
+    const headerBottom = document.querySelector('header')?.getBoundingClientRect().bottom || 0;
+    const bottomNav = document.getElementById('mainBottomNav');
+    const viewportBottom = bottomNav && getComputedStyle(bottomNav).display !== 'none'
+        ? bottomNav.getBoundingClientRect().top
+        : window.innerHeight;
+
+    const focusedRow = document.activeElement?.closest(
+        view === 'edit' ? '.visual-exercise-row' : '.basic-table-grid > .row-grid:not(.row-header)'
+    );
+    if (focusedRow && root?.contains(focusedRow)) {
+        const day = focusedRow.closest(daySelector);
+        const dayIndex = dayCards.indexOf(day);
+        const exerciseRows = Array.from(day?.querySelectorAll(
+            view === 'edit' ? '.visual-exercise-row' : '.basic-table-grid > .row-grid:not(.row-header)'
+        ) || []).filter(row => {
+            if (view !== 'edit') return true;
+            const number = row.querySelector('.nr-col input')?.value.trim() || '';
+            return !number.includes('.');
+        });
+        const exerciseIndex = exerciseRows.indexOf(focusedRow);
+        const rect = focusedRow.getBoundingClientRect();
+        if (dayIndex >= 0 && exerciseIndex >= 0) {
+            return {
+                dayIndex,
+                exerciseIndex,
+                top: Math.max(rect.top, headerBottom + 8),
+                scrollY: window.scrollY
+            };
+        }
+    }
+
+    for (let dayIndex = 0; dayIndex < dayCards.length; dayIndex++) {
+        const day = dayCards[dayIndex];
+        const dayRect = day.getBoundingClientRect();
+        if (dayRect.bottom <= headerBottom || dayRect.top >= viewportBottom) continue;
+
+        const exerciseRows = Array.from(day.querySelectorAll(
+            view === 'edit' ? '.visual-exercise-row' : '.basic-table-grid > .row-grid:not(.row-header)'
+        )).filter(row => {
+            if (view !== 'edit') return true;
+            const number = row.querySelector('.nr-col input')?.value.trim() || '';
+            return !number.includes('.');
+        });
+        const exerciseIndex = exerciseRows.findIndex(row => {
+            const rect = row.getBoundingClientRect();
+            return rect.bottom > headerBottom && rect.top < viewportBottom;
+        });
+
+        if (exerciseIndex >= 0) {
+            const rect = exerciseRows[exerciseIndex].getBoundingClientRect();
+            return {
+                dayIndex,
+                exerciseIndex,
+                top: Math.max(rect.top, headerBottom + 8),
+                scrollY: window.scrollY
+            };
+        }
+
+        return {
+            dayIndex,
+            exerciseIndex: null,
+            top: Math.max(dayRect.top, headerBottom + 8),
+            scrollY: window.scrollY
+        };
+    }
+
+    return { dayIndex: -1, exerciseIndex: null, top: 0, scrollY: window.scrollY };
+}
+
+function restoreScrollAnchor(anchor, view) {
+    if (!anchor) return;
+
+    const restore = () => {
+        const root = document.getElementById(view === 'edit' ? 'visualEditorContainer' : 'gymView');
+        const daySelector = view === 'edit' ? '.visual-day-card' : '.day-card';
+        const day = root?.querySelectorAll(daySelector)[anchor.dayIndex];
+
+        if (!day || anchor.dayIndex < 0) {
+            window.scrollTo(0, anchor.scrollY);
+            return;
+        }
+
+        let target = day;
+        if (anchor.exerciseIndex !== null) {
+            const exerciseRows = Array.from(day.querySelectorAll(
+                view === 'edit' ? '.visual-exercise-row' : '.basic-table-grid > .row-grid:not(.row-header)'
+            )).filter(row => {
+                if (view !== 'edit') return true;
+                const number = row.querySelector('.nr-col input')?.value.trim() || '';
+                return !number.includes('.');
+            });
+            target = exerciseRows[anchor.exerciseIndex] || day;
+        }
+
+        window.scrollTo(0, window.scrollY + target.getBoundingClientRect().top - anchor.top);
+    };
+
+    requestAnimationFrame(restore);
+    window.setTimeout(restore, 100);
+}
+
+function getGymFocusAnchor() {
+    const active = document.activeElement;
+    if (!active?.matches('input[type="text"], textarea') || !document.getElementById('gymView')?.contains(active)) {
+        return null;
+    }
+
+    const row = active.closest('.basic-table-grid > .row-grid:not(.row-header)');
+    const day = active.closest('.day-card');
+    if (!row || !day) return null;
+
+    return {
+        dayIndex: Array.from(document.querySelectorAll('#gymView .day-card')).indexOf(day),
+        exerciseIndex: Array.from(day.querySelectorAll('.basic-table-grid > .row-grid:not(.row-header)')).indexOf(row),
+        cellIndex: Array.from(row.children).findIndex(cell => cell.contains(active)),
+        selectionStart: active.selectionStart,
+        selectionEnd: active.selectionEnd
+    };
+}
+
+function restoreGymFocus(anchor) {
+    if (!anchor || anchor.dayIndex < 0 || anchor.exerciseIndex < 0 || anchor.cellIndex < 0) return;
+
+    const day = document.querySelectorAll('#gymView .day-card')[anchor.dayIndex];
+    const row = day?.querySelectorAll('.basic-table-grid > .row-grid:not(.row-header)')[anchor.exerciseIndex];
+    const control = row?.children[anchor.cellIndex]?.querySelector('input[type="text"], textarea');
+    if (!control) return;
+
+    control.focus({ preventScroll: true });
+    if (anchor.selectionStart !== null && anchor.selectionEnd !== null) {
+        control.setSelectionRange(anchor.selectionStart, anchor.selectionEnd);
+    }
+}
+
+function renderGymViewPreservingScroll() {
+    const anchor = getScrollAnchor('basic');
+    const focusAnchor = getGymFocusAnchor();
+    renderGymView();
+    restoreGymFocus(focusAnchor);
+    restoreScrollAnchor(anchor, 'basic');
+}
+
 function setMode(mode) {
     if (mode === 'edit' && historyView) {
         alert("Archiwum można tylko przeglądać. Wróć do bieżącego planu, aby go edytować.");
@@ -631,6 +801,7 @@ function setMode(mode) {
         bottomNav.classList.add('nav-locked');
         planSelect.disabled = true;
         changeEditView('visual');
+        restoreScrollAnchor(editModeScrollAnchor, 'edit');
     } else {
         document.body.classList.remove('editing-active');
         destroyExcelEditor();
@@ -641,6 +812,8 @@ function setMode(mode) {
         bottomNav.classList.remove('nav-locked');
         planSelect.disabled = false;
         renderGymView();
+        restoreScrollAnchor(editModeScrollAnchor, 'basic');
+        editModeScrollAnchor = null;
     }
 }
 
@@ -1120,7 +1293,7 @@ function updateCellDirectly(rowIndex, colIndex, value) {
     ensurePlanEditable();
     plans[currentPlan].data[rowIndex][colIndex] = value;
     saveAll();
-    renderGymView();
+    renderGymViewPreservingScroll();
 }
 
 function findSubSetRowIndex(sheetData, parentRowIndex, setIdx) {
@@ -1208,7 +1381,7 @@ function toggleCheck(key, target, value, totalSubSets = 0) {
     }
 
     saveAll();
-    renderGymView();
+    renderGymViewPreservingScroll();
 }
 
 function selectHistoryEntry(entry) {
@@ -1347,6 +1520,11 @@ function renderGymView() {
                         const isExpanded = expandedExercises[key];
                         const mainChecked = viewChecks[key]?.main || false;
                         const count = parseInt(ex.data['S']?.val || ex.data['s']?.val) || 1;
+                        const checkedSetCount = mainChecked
+                            ? count
+                            : Array.from({ length: count }).filter((_, setIdx) => viewChecks[key]?.[`sub_${setIdx}`]).length;
+                        const checkProgress = Math.round((checkedSetCount / count) * 100);
+                        const isPartiallyChecked = checkProgress > 0 && checkProgress < 100;
                         const exerciseNotesHeader = headers.find(h =>
                             ['NOTATKI', 'UWAGI'].includes(h.name.trim().toUpperCase()) &&
                             ex.data[h.name]
@@ -1354,9 +1532,9 @@ function renderGymView() {
                         const exerciseNotes = exerciseNotesHeader ? (ex.data[exerciseNotesHeader.name].val || '') : '';
 
                         return `
-                            <div class="row-grid ${mainChecked ? 'done' : ''}">
+                            <div class="row-grid ${mainChecked ? 'done' : ''} ${isExpanded ? 'exercise-expanded' : ''}">
                                 <div class="col-cell check-col">
-                                    <input type="checkbox" ${mainChecked ? 'checked' : ''} ${isCheckDisabled} onchange="toggleCheck(${inlineStringArgument(key)}, 'main', this.checked, ${count})">
+                                    <input type="checkbox" class="${isPartiallyChecked ? 'partial-progress' : ''}" style="--check-progress:${checkProgress}%" aria-checked="${isPartiallyChecked ? 'mixed' : mainChecked ? 'true' : 'false'}" ${mainChecked ? 'checked' : ''} ${isCheckDisabled} onchange="toggleCheck(${inlineStringArgument(key)}, 'main', this.checked, ${count})">
                                 </div>
                                 <div class="col-cell nr-col">
                                     <input type="text" class="cell-input" value="${escapeHtml(ex.nr)}" ${isReadOnlyAttr} onchange="updateCellDirectly(${ex.rowIndex}, 0, this.value)">
@@ -1382,7 +1560,7 @@ function renderGymView() {
                             ${isExpanded ? `
                             <div class="exercise-details">
                                 <div class="exercise-details-scroll" tabindex="0" aria-label="Serie i parametry ćwiczenia ${escapeHtml(ex.name)}">
-                                    <div class="exercise-details-grid" style="--detail-data-columns:${setHeaders.length}">
+                                    <div class="exercise-details-grid" style="--detail-data-columns:${setHeaders.length}; --detail-min-width:${112 + setHeaders.length * 76}px; --detail-mobile-min-width:${60 + setHeaders.length * 30}px">
                                         <div class="exercise-detail-row exercise-detail-header">
                                             <div>✔</div>
                                             <div>Seria</div>
@@ -1395,11 +1573,11 @@ function renderGymView() {
                                             const existingSubRow = existingSubRowIndex === -1 ? null : planData[existingSubRowIndex];
 
                                             return `
-                                                <div class="exercise-detail-row sub-row ${subChecked ? 'done' : ''}">
+                                                <div class="exercise-detail-row exercise-set-row ${subChecked ? 'done' : ''}">
                                                     <div class="exercise-set-check">
                                                         <input type="checkbox" ${subChecked ? 'checked' : ''} ${isCheckDisabled} onchange="toggleCheck(${inlineStringArgument(key)}, 'sub_${s}', this.checked, ${count})">
                                                     </div>
-                                                    <div class="exercise-set-label"><span>${escapeHtml(subNr)}</span><small>Seria ${s+1}</small></div>
+                                                    <div class="exercise-set-number">${escapeHtml(subNr)}</div>
                                                     ${setHeaders.map(h => {
                                                         const setValue = existingSubRow?.[h.colIdx];
                                                         const prescribedValue = ex.rawRow[h.colIdx];
@@ -1417,7 +1595,7 @@ function renderGymView() {
                                         }).join('')}
                                     </div>
                                 </div>
-                                ${setHeaders.length > 2 ? '<p class="exercise-details-hint">Przesuń w bok, aby zobaczyć wszystkie parametry serii.</p>' : ''}
+                                <p class="exercise-details-hint">Przesuń w bok, aby zobaczyć wszystkie parametry serii.</p>
                                 <label class="exercise-notes-label">
                                     <span>NOTATKI DO ĆWICZENIA</span>
                                     <textarea class="exercise-notes-input" rows="2" placeholder="Dodaj notatki do tego ćwiczenia..." ${isReadOnlyAttr} onchange="updateExerciseNotesDirectly(${ex.rowIndex}, this.value)">${escapeHtml(exerciseNotes)}</textarea>
@@ -1432,12 +1610,16 @@ function renderGymView() {
     }).join('');
 
     fitBasicExerciseNames();
+    updateExerciseDetailHints();
     if (window.lucide) lucide.createIcons();
 }
 
-window.addEventListener('resize', fitBasicExerciseNames);
+window.addEventListener('resize', () => {
+    fitBasicExerciseNames();
+    updateExerciseDetailHints();
+});
 
-function toggleExpand(key) { expandedExercises[key] = !expandedExercises[key]; renderGymView(); }
+function toggleExpand(key) { expandedExercises[key] = !expandedExercises[key]; renderGymViewPreservingScroll(); }
 
 function newPlan() {
     if (currentMode === 'edit') return;
@@ -1544,7 +1726,11 @@ function parseExcelToPlan(workbook) {
             continue;
         }
 
-        if (firstCell.startsWith("⚡ Wygenerowano") || firstCell.toLowerCase() === "nr") {
+        if (
+            firstCell.startsWith("⚡ Wygenerowano") ||
+            firstCell.toLowerCase().startsWith("wygenerowano w aplikacji") ||
+            firstCell.toLowerCase() === "nr"
+        ) {
             readingNotes = false;
             continue;
         }
@@ -1667,13 +1853,13 @@ function downloadXLSXStyled() {
 
             <tr height="30" style="height:30pt; background-color:${COLOR_GOLD_HEADER}; font-weight:bold; color:${COLOR_TEXT_DARK};">
                 <td colspan="${colHeaders.length}" style="border:1px solid ${COLOR_BORDER}; text-align:center; background-color:${COLOR_GOLD_HEADER}; font-size:12pt; font-weight:bold; white-space:nowrap;">
-                    ⚡ PLAN: ${currentPlan.toUpperCase()} ⚡
+                    ⚡ PLAN: ${escapeHtml(currentPlan.toUpperCase())} ⚡
                 </td>
             </tr>
     `;
 
     if (p.notes && p.notes.trim()) {
-        const formattedNotes = p.notes.replace(/\n/g, '<br>');
+        const formattedNotes = escapeHtml(p.notes).replace(/\n/g, '<br>');
         htmlContent += `
             <tr height="20" style="height:20pt; background-color:#1a1a1a;">
                 <td colspan="${colHeaders.length}" style="border:1px solid ${COLOR_BORDER}; background-color:#1a1a1a; color:${COLOR_GOLD_HEADER}; font-weight:bold; font-size:9pt;">
@@ -1691,7 +1877,7 @@ function downloadXLSXStyled() {
 
     htmlContent += `
             <tr height="25" style="height:25pt; background-color:${COLOR_GOLD_HEADER}; font-weight:bold; color:${COLOR_TEXT_DARK};">
-                ${colHeaders.map((h, i) => `<td style="border:1px solid ${COLOR_BORDER}; text-align:${i === 1 ? 'left' : 'center'}; background-color:${COLOR_GOLD_HEADER}; font-weight:bold;">${h}</td>`).join('')}
+                ${colHeaders.map((h, i) => `<td style="border:1px solid ${COLOR_BORDER}; text-align:${i === 1 ? 'left' : 'center'}; background-color:${COLOR_GOLD_HEADER}; font-weight:bold;">${escapeHtml(h)}</td>`).join('')}
             </tr>
     `;
 
@@ -1712,7 +1898,7 @@ function downloadXLSXStyled() {
 
             htmlContent += `
                 <tr height="25" style="height:25pt; background-color:${bgDay}; font-weight:bold; color:${textDay};">
-                    <td colspan="2" style="border:1px solid ${COLOR_BORDER}; text-align:left; background-color:${bgDay}; color:${textDay}; font-weight:bold; white-space:nowrap;">${dayTitle.toUpperCase()}</td>
+                    <td colspan="2" style="border:1px solid ${COLOR_BORDER}; text-align:left; background-color:${bgDay}; color:${textDay}; font-weight:bold; white-space:nowrap;">${escapeHtml(dayTitle.toUpperCase())}</td>
                     ${headers.map(() => `<td style="border:1px solid ${COLOR_BORDER}; background-color:${bgDay};"></td>`).join('')}
                 </tr>
             `;
@@ -1730,9 +1916,9 @@ function downloadXLSXStyled() {
 
             htmlContent += `
                 <tr height="22" style="height:22pt; background-color:${bgRow};">
-                    <td style="border:1px solid ${COLOR_BORDER}; text-align:center; background-color:${bgRow}; white-space:nowrap; ${isSubRow ? 'font-size:8.5pt; color:#666666;' : ''}">${cleanCell(row[0])}</td>
-                    <td style="border:1px solid ${COLOR_BORDER}; text-align:left; background-color:${bgRow}; white-space:nowrap; font-weight:${isSubRow ? 'normal' : 'bold'};">${cleanCell(exerciseNameDisplay)}</td>
-                    ${headers.map(h => `<td style="border:1px solid ${COLOR_BORDER}; text-align:center; background-color:${bgRow}; white-space:nowrap;">${cleanCell(row[h.colIdx])}</td>`).join('')}
+                    <td style="border:1px solid ${COLOR_BORDER}; text-align:center; background-color:${bgRow}; white-space:nowrap; ${isSubRow ? 'font-size:8.5pt; color:#666666;' : ''}">${escapeHtml(cleanCell(row[0]))}</td>
+                    <td style="border:1px solid ${COLOR_BORDER}; text-align:left; background-color:${bgRow}; white-space:nowrap; font-weight:${isSubRow ? 'normal' : 'bold'};">${escapeHtml(cleanCell(exerciseNameDisplay))}</td>
+                    ${headers.map(h => `<td style="border:1px solid ${COLOR_BORDER}; text-align:center; background-color:${bgRow}; white-space:nowrap;">${escapeHtml(cleanCell(row[h.colIdx]))}</td>`).join('')}
                 </tr>
             `;
             dataRowCounter++;

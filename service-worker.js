@@ -1,9 +1,9 @@
-const CACHE_NAME = 'kzar-offline-v2';
+const CACHE_NAME = 'kzar-offline-v7';
 const APP_SHELL = [
     './',
     './index.html',
-    './style.css?v=20261227-1',
-    './script.js?v=20261227-1',
+    './style.css?v=20261227-3',
+    './script.js?v=20261227-5',
     './manifest.json',
     './logo.png'
 ];
