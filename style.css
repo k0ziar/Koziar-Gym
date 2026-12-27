@@ -975,19 +975,57 @@ input[type="checkbox"]:disabled {
 .excel-mobile-hint { margin: 0 0 8px; color: var(--text-dim); font-size: 11px; }
 
 .editor-footer {
+    position: fixed;
+    z-index: 1200;
+    right: 0;
+    bottom: 0;
+    left: 0;
     display: flex;
+    justify-content: center;
     gap: 8px;
-    padding: 10px;
-    margin: 14px -4px 0;
-    border: 1px solid var(--border);
-    border-radius: 14px;
+    padding: 8px 10px calc(8px + env(safe-area-inset-bottom));
+    border-top: 1px solid var(--border-gold);
     background: rgba(15, 15, 15, 0.97);
     box-shadow: 0 -8px 24px rgba(0, 0, 0, 0.35);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
 }
 
-.editor-footer .btn { flex: 1; min-height: 46px; font-size: 13px; }
+.editor-history-controls,
+.editor-save-controls {
+    display: flex;
+    min-width: 0;
+    gap: 6px;
+}
+
+.editor-history-controls {
+    flex: 1 1 230px;
+    max-width: 230px;
+}
+
+.editor-save-controls {
+    flex: 1 1 280px;
+    max-width: 280px;
+}
+
+.editor-footer .btn {
+    flex: 1;
+    min-width: 0;
+    min-height: 44px;
+    padding: 6px 4px;
+    font-size: 12px;
+    white-space: nowrap;
+}
+
+.editor-footer .btn:disabled {
+    opacity: 0.4;
+    cursor: not-allowed;
+}
+
 .editing-active .floating-logo-btn { display: none; }
-#editArea { padding-bottom: calc(30px + env(safe-area-inset-bottom)); }
+#editArea { padding-bottom: calc(100px + env(safe-area-inset-bottom)); }
+body.editing-active { padding-bottom: 0; }
+body.editing-active .bottom-nav { display: none; }
 
 /* ARKUSZ EXCEL I BLOKADA NAWIGACJI */
 .excel-toolbar {

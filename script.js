@@ -23,8 +23,11 @@ var currentMode = 'basic'; // basic / edit
 var editView = 'visual';
 var hotInstance = null;
 var tempExcelData = null;
+var tempPlanNotes = null;
 var expandedExercises = {};
 var editModeScrollAnchor = null;
+var editorUndoStack = [];
+var editorRedoStack = [];
 
 var unlockedKeys = JSON.parse(localStorage.getItem('koziar_unlocked_keys')) || [];
 var hiddenPlans = JSON.parse(localStorage.getItem('koziar_hidden_plans')) || [];
@@ -628,6 +631,76 @@ function saveNotes() {
     }
 }
 
+function serializeEditorHistoryState(data = tempExcelData) {
+    return JSON.stringify({ data: data || [], notes: tempPlanNotes || '' });
+}
+
+function updateEditorHistoryButtons() {
+    const undoButton = document.getElementById('undoEditButton');
+    const redoButton = document.getElementById('redoEditButton');
+    if (!undoButton || !redoButton) return;
+
+    let canUndo = editorUndoStack.length > 0;
+    let canRedo = editorRedoStack.length > 0;
+    if (currentMode === 'edit' && editView === 'excel' && hotInstance) {
+        const history = hotInstance.getPlugin('undoRedo');
+        canUndo = history.isUndoAvailable();
+        canRedo = history.isRedoAvailable();
+    }
+
+    undoButton.disabled = !canUndo;
+    redoButton.disabled = !canRedo;
+}
+
+function recordVisualEditHistory() {
+    const snapshot = serializeEditorHistoryState();
+    if (editorUndoStack[editorUndoStack.length - 1] === snapshot) return;
+
+    editorUndoStack.push(snapshot);
+    if (editorUndoStack.length > 40) editorUndoStack.shift();
+    editorRedoStack = [];
+    updateEditorHistoryButtons();
+}
+
+function restoreVisualEditHistory(snapshot) {
+    const state = JSON.parse(snapshot);
+    if (!state || !Array.isArray(state.data)) {
+        throw new Error('Nieprawidłowy zapis historii edycji.');
+    }
+
+    const anchor = getScrollAnchor('edit');
+    tempExcelData = state.data;
+    tempPlanNotes = state.notes || '';
+    renderVisualEditor();
+    restoreScrollAnchor(anchor, 'edit');
+}
+
+function undoEditChanges() {
+    if (currentMode !== 'edit') return;
+
+    if (editView === 'excel' && hotInstance) {
+        const history = hotInstance.getPlugin('undoRedo');
+        if (history.isUndoAvailable()) history.undo();
+    } else if (editorUndoStack.length) {
+        editorRedoStack.push(serializeEditorHistoryState());
+        restoreVisualEditHistory(editorUndoStack.pop());
+    }
+    updateEditorHistoryButtons();
+}
+
+function redoEditChanges() {
+    if (currentMode !== 'edit') return;
+
+    if (editView === 'excel' && hotInstance) {
+        const history = hotInstance.getPlugin('undoRedo');
+        if (history.isRedoAvailable()) history.redo();
+    } else if (editorRedoStack.length) {
+        editorUndoStack.push(serializeEditorHistoryState());
+        restoreVisualEditHistory(editorRedoStack.pop());
+    }
+    updateEditorHistoryButtons();
+}
+
 function getScrollAnchor(view) {
     const root = document.getElementById(view === 'edit' ? 'visualEditorContainer' : 'gymView');
     const daySelector = view === 'edit' ? '.visual-day-card' : '.day-card';
@@ -785,6 +858,11 @@ function setMode(mode) {
         tempExcelData = JSON.parse(JSON.stringify(plan.data || []));
         ensureVisualPlanStructure();
     }
+    if (mode === 'edit' && currentMode !== 'edit') {
+        tempPlanNotes = plans[currentPlan]?.notes || '';
+        editorUndoStack = [];
+        editorRedoStack = [];
+    }
 
     currentMode = mode;
     const gymView = document.getElementById('gymView');
@@ -814,7 +892,11 @@ function setMode(mode) {
         renderGymView();
         restoreScrollAnchor(editModeScrollAnchor, 'basic');
         editModeScrollAnchor = null;
+        tempPlanNotes = null;
+        editorUndoStack = [];
+        editorRedoStack = [];
     }
+    updateEditorHistoryButtons();
 }
 
 function isHeaderRow(row) {
@@ -869,6 +951,7 @@ function changeEditView(view) {
 
     if (isVisual) renderVisualEditor();
     else initExcel();
+    updateEditorHistoryButtons();
 }
 
 function initExcel() {
@@ -908,19 +991,35 @@ function initExcel() {
         imeFastEdit: true,
         viewportRowRenderingOffset: 'auto',
         viewportColumnRenderingOffset: 'auto',
-        observeDOMVisibility: true
+        observeDOMVisibility: true,
+        afterChange: updateEditorHistoryButtons,
+        afterCreateRow: updateEditorHistoryButtons,
+        afterRemoveRow: updateEditorHistoryButtons,
+        afterCreateCol: updateEditorHistoryButtons,
+        afterRemoveCol: updateEditorHistoryButtons
     });
+    updateEditorHistoryButtons();
 }
 
-function addExcelRow() { if (hotInstance) hotInstance.alter('insert_row_below'); }
-function addExcelCol() { if (hotInstance) hotInstance.alter('insert_col_right'); }
+function addExcelRow() {
+    if (!hotInstance) return;
+    hotInstance.alter('insert_row_below');
+    updateEditorHistoryButtons();
+}
+
+function addExcelCol() {
+    if (!hotInstance) return;
+    hotInstance.alter('insert_col_right');
+    updateEditorHistoryButtons();
+}
 
 function saveEditChanges() {
     if (!plans[currentPlan] || (!isAdmin && isClassicPlan(currentPlan))) return;
     if (hotInstance) tempExcelData = hotInstance.getData();
     plans[currentPlan].data = tempExcelData || [];
     const notes = document.getElementById('visualPlanNotes');
-    if (notes) plans[currentPlan].notes = notes.value;
+    if (notes) tempPlanNotes = notes.value;
+    plans[currentPlan].notes = tempPlanNotes || '';
     saveAll();
     setMode('basic');
 }
@@ -1029,7 +1128,7 @@ function renderVisualEditor() {
                 <summary>Notatki i parametry <span>${headers.map(header => escapeHtml(header.name)).join(' · ')}</span></summary>
                 <div class="visual-settings-content">
                     <label class="visual-notes-label" for="visualPlanNotes">Notatki do planu</label>
-                    <textarea id="visualPlanNotes" placeholder="Notatki do planu...">${escapeHtml(plan?.notes || '')}</textarea>
+                    <textarea id="visualPlanNotes" placeholder="Notatki do planu..." onchange="updateVisualPlanNotes(this.value)">${escapeHtml(tempPlanNotes ?? plan?.notes ?? '')}</textarea>
                     <div class="visual-parameters">
                         <strong>Kolumny w tabeli</strong>
                         <div class="visual-parameter-chips">
@@ -1100,8 +1199,16 @@ function renderVisualEditor() {
 function updateVisualCell(rowIndex, colIndex, value) {
     const row = tempExcelData?.[rowIndex];
     if (!row) return;
+    if (String(row[colIndex] ?? '') === String(value ?? '')) return;
+    recordVisualEditHistory();
     while (row.length <= colIndex) row.push('');
     row[colIndex] = value;
+}
+
+function updateVisualPlanNotes(value) {
+    if (value === tempPlanNotes) return;
+    recordVisualEditHistory();
+    tempPlanNotes = value;
 }
 
 function updateVisualExerciseNumber(rowIndex, dayIndex, value) {
@@ -1179,6 +1286,7 @@ function addVisualParameterFromForm(event) {
         row.reduce((lastUsedColumn, cell, index) =>
             String(cell ?? '').trim() ? index + 1 : lastUsedColumn, 2)
     ));
+    recordVisualEditHistory();
     tempExcelData.forEach(row => {
         while (row.length <= columnIndex) row.push('');
     });
@@ -1203,6 +1311,7 @@ function renameVisualParameter(columnIndex, value) {
         renderVisualEditor();
         return;
     }
+    recordVisualEditHistory();
     getVisualHeaderRows().forEach(index => { tempExcelData[index][columnIndex] = name; });
     renderVisualEditor();
     const settings = document.querySelector('.visual-settings');
@@ -1212,6 +1321,7 @@ function renameVisualParameter(columnIndex, value) {
 function removeVisualParameter(columnIndex) {
     const header = parseSheetToStructure(tempExcelData).headers.find(item => item.colIdx === columnIndex);
     if (!header || !confirm(`Usunąć parametr "${header.name}" ze wszystkich dni planu?`)) return;
+    recordVisualEditHistory();
     tempExcelData.forEach(row => row.splice(columnIndex, 1));
     renderVisualEditor();
     const settings = document.querySelector('.visual-settings');
@@ -1229,6 +1339,7 @@ function addVisualDay() {
     headerRow[1] = 'Ćwiczenie';
     headers.forEach(header => { headerRow[header.colIdx] = header.name; });
     const newDayRows = [dayRow, headerRow];
+    recordVisualEditHistory();
     tempExcelData.push(...newDayRows);
     renderVisualEditor();
 }
@@ -1245,12 +1356,14 @@ function addVisualExercise(dayIndex) {
     }, 0);
     const row = new Array(Math.max(2, ...headers.map(header => header.colIdx + 1))).fill('');
     row[0] = String(lastNumber + 1);
+    recordVisualEditHistory();
     tempExcelData.splice(insertionIndex, 0, row);
     renderVisualEditor();
 }
 
 function removeVisualExercise(rowIndex) {
     if (!confirm('Usunąć to ćwiczenie z planu?')) return;
+    recordVisualEditHistory();
     tempExcelData.splice(rowIndex, 1);
     renderVisualEditor();
 }
@@ -1260,6 +1373,7 @@ function removeVisualDay(dayIndex) {
     const day = days[dayIndex];
     if (!day || !confirm(`Usunąć dzień "${day.name}" wraz z ćwiczeniami?`)) return;
     const nextDay = days[dayIndex + 1];
+    recordVisualEditHistory();
     tempExcelData.splice(day.rowIndex, (nextDay ? nextDay.rowIndex : tempExcelData.length) - day.rowIndex);
     if (parseSheetToStructure(tempExcelData).days.length === 0) {
         tempExcelData.push(["Dzień 1 - Trening", "", "", "", ""], ["Nr", "Ćwiczenie", "S", "P", "KG"]);
@@ -1277,6 +1391,7 @@ function toggleVisualRest(dayIndex) {
     } else if (!/wolne|rest|pauza|regeneracja/i.test(title)) {
         title += ' - Wolne';
     }
+    recordVisualEditHistory();
     tempExcelData[day.rowIndex][0] = title;
     if (tempExcelData[day.rowIndex].length > 1) tempExcelData[day.rowIndex][1] = '';
     renderVisualEditor();
