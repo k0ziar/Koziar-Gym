@@ -110,9 +110,9 @@ function canonicalClassicPlanName(planName) {
 
 function displayPlanName(planName) {
     const names = {
-        '3-dniowy FBW - by Koziar': '3-dniowy FBW - by KZR',
-        '4-dniowy Upper/Lower - by Koziar': '4-dniowy Upper/Lower - by KZR',
-        '5-dniowy U/L/PPL - by Koziar': '5-dniowy U/L/PPL - by KZR'
+        '3-dniowy FBW - by Koziar': '3-dniowy FBW - by Koziar',
+        '4-dniowy Upper/Lower - by Koziar': '4-dniowy Upper/Lower - by Koziar',
+        '5-dniowy U/L/PPL - by Koziar': '5-dniowy U/L/PPL - by Koziar'
     };
     return names[planName] || planName;
 }
