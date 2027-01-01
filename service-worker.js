@@ -1,9 +1,9 @@
-const CACHE_NAME = 'kzr-offline-v2';
+const CACHE_NAME = 'kzr-offline-v3';
 const APP_SHELL = [
     './',
     './index.html',
-    './style.css?v=20270101-4',
-    './script.js?v=20270101-4',
+    './style.css?v=20270101-5',
+    './script.js?v=20270101-5',
     './manifest.json',
     './logo.png'
 ];

@@ -92,6 +92,22 @@ function isClassicPlan(planName) {
     return typeof planName === 'string' && CLASSIC_PLAN_NAME_KEYS.has(planName.trim().toLowerCase());
 }
 
+function canonicalClassicPlanName(planName) {
+    if (typeof planName !== 'string') return null;
+    const normalized = planName.trim().toLowerCase().replace(/\s+/g, ' ');
+
+    if (normalized.includes('4-dniowy') && normalized.includes('upper/lower')) {
+        return '4-dniowy Upper/Lower - by Koziar';
+    }
+    if (normalized.includes('3-dniowy') && normalized.includes('fbw')) {
+        return '3-dniowy FBW - by Koziar';
+    }
+    if (normalized.includes('5-dniowy') && (normalized.includes('u/l/ppl') || normalized.includes('upper/lower/ppl'))) {
+        return '5-dniowy U/L/PPL - by Koziar';
+    }
+    return null;
+}
+
 function displayPlanName(planName) {
     const names = {
         '3-dniowy FBW - by Koziar': '3-dniowy FBW - by KZR',
@@ -291,7 +307,10 @@ async function refreshPlansFromCloud() {
             queries = [
                 userPlansQuery,
                 ...CLASSIC_PLAN_NAMES.map(planName =>
-                    window.sbClient.from('user_plans').select('*').eq('plan_name', planName)
+                    window.sbClient.from('user_plans').select('*').ilike(
+                        'plan_name',
+                        `%${planName}%`
+                    )
                 )
             ];
         } else {
@@ -319,28 +338,30 @@ async function refreshPlansFromCloud() {
             const plansNeedingHistorySync = new Set();
 
             data.forEach(row => {
-                if (!hiddenPlans.includes(row.plan_name) || isAdmin) {
-                    const localPlan = plans[row.plan_name];
-                    const localUpdatedAt = Date.parse(localPlanUpdates[row.plan_name] || '');
+                const canonicalName = canonicalClassicPlanName(row.plan_name);
+                const rowPlanName = canonicalName || row.plan_name;
+                if (!hiddenPlans.includes(rowPlanName) || isAdmin) {
+                    const localPlan = plans[rowPlanName];
+                    const localUpdatedAt = Date.parse(localPlanUpdates[rowPlanName] || '');
                     const cloudUpdatedAt = Date.parse(row.updated_at || '') || 0;
                     const keepLocalPlan = Boolean(
                         localPlan && localUpdatedAt && localUpdatedAt > cloudUpdatedAt
                     );
 
-                    loadedPlans[row.plan_name] = keepLocalPlan ? localPlan : {
-                        isLocked: isClassicPlan(row.plan_name),
+                    loadedPlans[rowPlanName] = keepLocalPlan ? localPlan : {
+                        isLocked: isClassicPlan(rowPlanName),
                         notes: row.notes || "",
                         data: row.data || [],
                         accessKey: row.access_key,
                         ownerDeviceId: row.user_device_id
                     };
                     if (keepLocalPlan) {
-                        plansNeedingHistorySync.add(row.plan_name);
+                        plansNeedingHistorySync.add(rowPlanName);
                     } else if (localUpdatedAt && cloudUpdatedAt >= localUpdatedAt) {
-                        delete localPlanUpdates[row.plan_name];
+                        delete localPlanUpdates[rowPlanName];
                     }
 
-                    const planCheckPrefix = `${row.plan_name}-`;
+                    const planCheckPrefix = `${rowPlanName}-`;
                     if (!keepLocalPlan) {
                         Object.keys(checks).forEach(key => {
                             if (key.startsWith(planCheckPrefix)) delete checks[key];
@@ -350,17 +371,17 @@ async function refreshPlansFromCloud() {
                         const cloudChecks = Object.fromEntries(
                             Object.entries(row.checks).filter(([key]) => key.startsWith(planCheckPrefix))
                         );
-                        const archiveKey = historyStorageKey(row.plan_name);
+                        const archiveKey = historyStorageKey(rowPlanName);
                         if (cloudChecks[archiveKey]) {
-                            planHistory[row.plan_name] = cloudChecks[archiveKey];
+                            planHistory[rowPlanName] = cloudChecks[archiveKey];
                             delete cloudChecks[archiveKey];
                         }
                         checks = { ...checks, ...cloudChecks };
                     }
-                    const hadBasePlan = Boolean(planHistory[row.plan_name]?.base);
-                    ensurePlanHistory(row.plan_name, loadedPlans[row.plan_name]);
-                    if (!hadBasePlan && !isClassicPlan(row.plan_name)) {
-                        plansNeedingHistorySync.add(row.plan_name);
+                    const hadBasePlan = Boolean(planHistory[rowPlanName]?.base);
+                    ensurePlanHistory(rowPlanName, loadedPlans[rowPlanName]);
+                    if (!hadBasePlan && !isClassicPlan(rowPlanName)) {
+                        plansNeedingHistorySync.add(rowPlanName);
                     }
                 }
             });
