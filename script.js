@@ -1,22 +1,32 @@
-// --- CONFIG SUPABASE ---
-if (typeof window.sbClient === 'undefined') {
-    const SUPABASE_URL = 'https://ntulcbraqsmlofeeeyjt.supabase.co';
-    const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im50dWxjYnJhcXNtbG9mZWVleWp0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk0OTc0MDcsImV4cCI6MjEwNTA3MzQwN30.q5U6I_ziGHUgz4X1VBu6r4mskmThzkkreRrkEulMgUQ';
-    
-    if (window.supabase && window.supabase.createClient) {
-        window.sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-    } else {
-        window.sbClient = null;
-    }
-}
-
-const ADMIN_PIN = "0000";
-var isAdmin = localStorage.getItem('koziar_is_admin') === 'true';
+var isAdmin = false;
 
 var deviceId = localStorage.getItem('koziar_device_id');
 if (!deviceId) {
     deviceId = 'dev_' + Math.random().toString(36).substring(2, 15);
     localStorage.setItem('koziar_device_id', deviceId);
+}
+
+// --- CONFIG SUPABASE ---
+if (typeof window.sbClient === 'undefined') {
+    const SUPABASE_URL = 'https://ntulcbraqsmlofeeeyjt.supabase.co';
+    const SUPABASE_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im50dWxjYnJhcXNtbG9mZWVleWp0Iiwicm9sZSI6ImFub24iLCJpYXQiOjE3ODk0OTc0MDcsImV4cCI6MjEwNTA3MzQwN30.q5U6I_ziGHUgz4X1VBu6r4mskmThzkkreRrkEulMgUQ';
+
+    if (window.supabase && window.supabase.createClient) {
+        window.sbClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY, {
+            auth: {
+                persistSession: true,
+                autoRefreshToken: true,
+                detectSessionInUrl: true
+            },
+            global: {
+                headers: {
+                    'x-device-id': deviceId
+                }
+            }
+        });
+    } else {
+        window.sbClient = null;
+    }
 }
 
 var currentMode = 'basic'; // basic / edit
@@ -80,6 +90,15 @@ const CLASSIC_PLAN_NAME_KEYS = new Set(CLASSIC_PLAN_NAMES.map(name => name.toLow
 
 function isClassicPlan(planName) {
     return typeof planName === 'string' && CLASSIC_PLAN_NAME_KEYS.has(planName.trim().toLowerCase());
+}
+
+function displayPlanName(planName) {
+    const names = {
+        '3-dniowy FBW - by Koziar': '3-dniowy FBW - by KZR',
+        '4-dniowy Upper/Lower - by Koziar': '4-dniowy Upper/Lower - by KZR',
+        '5-dniowy U/L/PPL - by Koziar': '5-dniowy U/L/PPL - by KZR'
+    };
+    return names[planName] || planName;
 }
 
 function escapeHtml(value) {
@@ -426,27 +445,89 @@ function deleteCurrentPlan() {
 }
 
 function secretAdminPrompt(prefilledPin = null) {
-    const pin = prefilledPin === null ? prompt("Wprowadź Kod Dostępu / PIN Trenera:") : prefilledPin;
-    if (pin && pin.trim() === ADMIN_PIN) {
-        isAdmin = true;
-        localStorage.setItem('koziar_is_admin', 'true');
-        alert("Zalogowano w trybie TRENERA!");
-        location.reload();
-    } else if (pin) {
-        unlockedKeys.push(pin.trim());
-        localStorage.setItem('koziar_unlocked_keys', JSON.stringify(unlockedKeys));
-        loadPlansFromCloud();
-        alert("Pobieram plan przypisany do kodu...");
+    if (isAdmin) return;
+    const modal = document.getElementById('trainerAuthModal');
+    if (modal) {
+        modal.classList.add('active');
+        document.getElementById('trainerAuthEmail')?.focus();
     }
 }
 
 function logoutAdmin() {
     if (confirm("Czy chcesz wyjść z trybu Trenera?")) {
-        isAdmin = false;
-        localStorage.setItem('koziar_is_admin', 'false');
-        localStorage.removeItem('koziar_plans');
-        alert("Wylogowano z trybu Trenera.");
-        location.reload();
+        if (window.sbClient?.auth) {
+            window.sbClient.auth.signOut().finally(() => {
+                isAdmin = false;
+                localStorage.removeItem('koziar_plans');
+                location.reload();
+            });
+        } else {
+            isAdmin = false;
+            location.reload();
+        }
+    }
+}
+
+async function signInTrainer(event) {
+    event?.preventDefault();
+    if (!window.sbClient?.auth) {
+        alert("Logowanie Supabase jest niedostępne. Odśwież aplikację i spróbuj ponownie.");
+        return;
+    }
+
+    const email = document.getElementById('trainerAuthEmail')?.value.trim();
+    const password = document.getElementById('trainerAuthPassword')?.value;
+    if (!email || !password) {
+        alert("Wprowadź e-mail i hasło.");
+        return;
+    }
+
+    const button = document.getElementById('trainerAuthSubmit');
+    if (button) {
+        button.disabled = true;
+        button.textContent = 'Logowanie...';
+    }
+
+    const { data, error } = await window.sbClient.auth.signInWithPassword({ email, password });
+    if (error) {
+        if (button) {
+            button.disabled = false;
+            button.textContent = 'Zaloguj';
+        }
+        alert("Nieprawidłowy e-mail lub hasło.");
+        return;
+    }
+
+    const role = data.session?.user?.app_metadata?.role;
+    if (role !== 'admin') {
+        await window.sbClient.auth.signOut();
+        if (button) {
+            button.disabled = false;
+            button.textContent = 'Zaloguj';
+        }
+        alert("To konto nie ma uprawnień trenera.");
+        return;
+    }
+
+    isAdmin = true;
+    closeModals();
+    await loadPlansFromCloud();
+    initPlanSelect();
+    renderGymView();
+    checkAdminBadge();
+    alert("Zalogowano w trybie TRENERA!");
+}
+
+async function restoreAdminSession() {
+    if (!window.sbClient?.auth) return;
+    const { data } = await window.sbClient.auth.getSession();
+    isAdmin = data.session?.user?.app_metadata?.role === 'admin';
+    window.sbClient.auth.onAuthStateChange((_event, session) => {
+        isAdmin = session?.user?.app_metadata?.role === 'admin';
+        checkAdminBadge();
+    });
+    if (isAdmin) {
+        checkAdminBadge();
     }
 }
 
@@ -545,12 +626,6 @@ function handleImportOrKey() {
     const val = rawValue.trim();
     if (!val) return;
 
-    if (val === ADMIN_PIN) {
-        secretAdminPrompt(val);
-        closeModals();
-        return;
-    }
-
     const importText = rawValue.replace(/^\uFEFF/, '').replace(/\r\n?/g, "\n");
     if (importText.includes("\t") || importText.includes("\n")) {
         const lines = importText.split("\n");
@@ -623,7 +698,7 @@ function initPlanSelect() {
         if (!hiddenPlans.includes(name) || isAdmin) {
             const keyTag = plans[name].accessKey ? ` 🔑[${plans[name].accessKey}]` : '';
             const isClassic = isClassicPlan(name);
-            const opt = new Option(name + keyTag, name);
+            const opt = new Option(displayPlanName(name) + keyTag, name);
             if (isClassic) {
                 gOfficial.appendChild(opt);
             } else {
@@ -2077,7 +2152,7 @@ function downloadXLSXStyled() {
             <tr height="12"><td colspan="${colHeaders.length}" style="border:none; background-color:#ffffff;"></td></tr>
             <tr height="25" style="height:25pt; background-color:#111111;">
                 <td colspan="${colHeaders.length}" style="border:1px solid ${COLOR_BORDER}; background-color:#111111; color:${COLOR_GOLD_HEADER}; text-align:center; font-size:9pt; font-weight:bold; white-space:nowrap;">
-                    Wygenerowano w aplikacji KZAR Coaching
+                    Wygenerowano w aplikacji KZR
                 </td>
             </tr>
         </table>
@@ -2088,14 +2163,14 @@ function downloadXLSXStyled() {
     const blob = new Blob([htmlContent], { type: 'application/vnd.ms-excel;charset=utf-8' });
     const link = document.createElement('a');
     link.href = URL.createObjectURL(blob);
-    link.download = "KZAR_COACHING_" + currentPlan.replace(/[^a-z0-9]/gi, '_').toLowerCase() + ".xls";
+    link.download = "KZR_" + currentPlan.replace(/[^a-z0-9]/gi, '_').toLowerCase() + ".xls";
     link.click();
 }
 
 function downloadTSV() {
     const a = document.createElement("a");
     a.href = URL.createObjectURL(new Blob([document.getElementById("exportText").value], { type: "text/tab-separated-values" }));
-    a.download = "KZAR_COACHING_" + currentPlan.replace(/[^a-z0-9]/gi, '_').toLowerCase() + ".tsv";
+    a.download = "KZR_" + currentPlan.replace(/[^a-z0-9]/gi, '_').toLowerCase() + ".tsv";
     a.click();
 }
 
@@ -2172,10 +2247,12 @@ document.addEventListener('visibilitychange', () => {
     }
 });
 
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded", async () => {
+    await restoreAdminSession();
     updateCloudStatus();
     initPlanSelect();
     renderGymView();
+    checkAdminBadge();
     loadPlansFromCloud();
 
     if ('serviceWorker' in navigator) {

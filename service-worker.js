@@ -1,9 +1,9 @@
-const CACHE_NAME = 'kzar-offline-v9';
+const CACHE_NAME = 'kzr-offline-v1';
 const APP_SHELL = [
     './',
     './index.html',
     './style.css?v=20261227-4',
-    './script.js?v=20270101-1',
+    './script.js?v=20270101-3',
     './manifest.json',
     './logo.png'
 ];
@@ -47,7 +47,7 @@ self.addEventListener('activate', event => {
     event.waitUntil((async () => {
         const cacheNames = await caches.keys();
         await Promise.all(cacheNames
-            .filter(name => name.startsWith('kzar-offline-') && name !== CACHE_NAME)
+            .filter(name => (name.startsWith('kzar-offline-') || name.startsWith('kzr-offline-')) && name !== CACHE_NAME)
             .map(name => caches.delete(name)));
         await self.clients.claim();
     })());
