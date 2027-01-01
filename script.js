@@ -44,6 +44,7 @@ var cloudLoadPromise = null;
 var cloudResumeTimer = null;
 var lastCloudRefreshAt = 0;
 var cloudConnectionState = navigator.onLine ? 'checking' : 'offline';
+var directEditSaveTimer = null;
 
 function updateCloudStatus() {
     const status = document.getElementById('connectionStatus');
@@ -124,6 +125,37 @@ function saveAll(markPlanUpdated = true) {
     }
 
     return syncPlanToCloud(currentPlan);
+}
+
+function scheduleDirectEditSave() {
+    if (directEditSaveTimer) window.clearTimeout(directEditSaveTimer);
+    directEditSaveTimer = window.setTimeout(() => {
+        directEditSaveTimer = null;
+        saveAll();
+    }, 350);
+}
+
+function moveToAdjacentEditable(current, direction = 1) {
+    if (!current) return;
+    const root = current.closest('#gymView, #visualEditorContainer');
+    if (!root) return;
+    const controls = Array.from(root.querySelectorAll(
+        'input[type="text"]:not([readonly]):not([disabled]), textarea:not([readonly]):not([disabled])'
+    )).filter(control =>
+        control.getClientRects().length > 0 &&
+        !control.closest('.visual-settings')
+    );
+    const currentIndex = controls.indexOf(current);
+    if (currentIndex < 0) return;
+    const next = controls[currentIndex + direction];
+    if (!next) return;
+
+    next.focus({ preventScroll: true });
+    next.scrollIntoView({ block: 'center', inline: 'nearest', behavior: 'smooth' });
+    if (typeof next.setSelectionRange === 'function') {
+        const end = next.value?.length ?? 0;
+        next.setSelectionRange(end, end);
+    }
 }
 
 function clonePlanData(data) {
@@ -982,6 +1014,7 @@ function initExcel() {
         stretchH: 'all',
         readOnly: !isAdmin && isClassicPlan(currentPlan),
         editor: 'text',
+        dblClickToEdit: false,
         outsideClickDeselects: false,
         enterBeginsEditing: true,
         enterMoves: { row: 1, col: 0 },
@@ -1134,7 +1167,7 @@ function renderVisualEditor() {
                         <div class="visual-parameter-chips">
                             ${headers.map(header => `
                                 <span class="visual-parameter-chip">
-                                    <input aria-label="Nazwa parametru ${escapeHtml(header.name)}" value="${escapeHtml(header.name)}" onchange="renameVisualParameter(${header.colIdx}, this.value)">
+                                    <input enterkeyhint="next" aria-label="Nazwa parametru ${escapeHtml(header.name)}" value="${escapeHtml(header.name)}" onchange="renameVisualParameter(${header.colIdx}, this.value)">
                                     <button type="button" aria-label="Usuń parametr ${escapeHtml(header.name)}" onclick="removeVisualParameter(${header.colIdx})">×</button>
                                 </span>
                             `).join('')}
@@ -1152,7 +1185,7 @@ function renderVisualEditor() {
                 <div class="visual-day-heading">
                     <div class="visual-day-title">
                         <span class="visual-day-number">${dayIndex + 1}.</span>
-                        <input aria-label="Nazwa dnia treningowego" value="${escapeHtml(day.name)}" onchange="updateVisualCell(${day.rowIndex}, 0, this.value)">
+                        <input enterkeyhint="next" aria-label="Nazwa dnia treningowego" value="${escapeHtml(day.name)}" oninput="updateVisualCell(${day.rowIndex}, 0, this.value)">
                     </div>
                     <div class="visual-day-actions">
                         <button class="btn btn-sm" onclick="toggleVisualRest(${dayIndex})">${day.isRest ? 'Przywróć trening' : 'Dzień wolny'}</button>
@@ -1171,14 +1204,14 @@ function renderVisualEditor() {
                             ${day.exercises.map(exercise => `
                                 <div class="row-grid visual-exercise-row">
                                     <div class="col-cell nr-col">
-                                        <input class="cell-input" value="${escapeHtml(exercise.nr)}" aria-label="Numer ćwiczenia" onchange="updateVisualExerciseNumber(${exercise.rowIndex}, ${dayIndex}, this.value)">
+                                        <input enterkeyhint="next" class="cell-input" value="${escapeHtml(exercise.nr)}" aria-label="Numer ćwiczenia" oninput="updateVisualExerciseNumber(${exercise.rowIndex}, ${dayIndex}, this.value, false)" onchange="updateVisualExerciseNumber(${exercise.rowIndex}, ${dayIndex}, this.value, false)">
                                     </div>
                                     <div class="col-cell name-col">
-                                        <input class="cell-input name-input" value="${escapeHtml(exercise.name)}" placeholder="Nazwa ćwiczenia" aria-label="Nazwa ćwiczenia" onchange="updateVisualCell(${exercise.rowIndex}, 1, this.value)">
+                                        <input enterkeyhint="next" class="cell-input name-input" value="${escapeHtml(exercise.name)}" placeholder="Nazwa ćwiczenia" aria-label="Nazwa ćwiczenia" oninput="updateVisualCell(${exercise.rowIndex}, 1, this.value)">
                                     </div>
                                     ${headers.map(header => `
                                         <div class="col-cell">
-                                            <input class="cell-input" value="${escapeHtml(exercise.rawRow[header.colIdx] ?? '')}" aria-label="${escapeHtml(header.name)} dla ${escapeHtml(exercise.name || 'ćwiczenia')}" onchange="updateVisualCell(${exercise.rowIndex}, ${header.colIdx}, this.value)">
+                                            <input enterkeyhint="next" class="cell-input" value="${escapeHtml(exercise.rawRow[header.colIdx] ?? '')}" aria-label="${escapeHtml(header.name)} dla ${escapeHtml(exercise.name || 'ćwiczenia')}" oninput="updateVisualCell(${exercise.rowIndex}, ${header.colIdx}, this.value)">
                                         </div>
                                     `).join('')}
                                     <div class="col-cell visual-action-col">
@@ -1211,9 +1244,10 @@ function updateVisualPlanNotes(value) {
     tempPlanNotes = value;
 }
 
-function updateVisualExerciseNumber(rowIndex, dayIndex, value) {
+function updateVisualExerciseNumber(rowIndex, dayIndex, value, rerender = true) {
     const previousNumber = String(tempExcelData?.[rowIndex]?.[0] || '').trim();
     updateVisualCell(rowIndex, 0, value);
+    if (!rerender) return;
     const nextNumber = String(value || '').trim();
     if (/^\d+$/.test(previousNumber) && /^\d+$/.test(nextNumber)) {
         const { days } = parseSheetToStructure(tempExcelData);
@@ -1407,8 +1441,7 @@ function updateCellDirectly(rowIndex, colIndex, value) {
     if (historyView) return;
     ensurePlanEditable();
     plans[currentPlan].data[rowIndex][colIndex] = value;
-    saveAll();
-    renderGymViewPreservingScroll();
+    scheduleDirectEditSave();
 }
 
 function findSubSetRowIndex(sheetData, parentRowIndex, setIdx) {
@@ -1442,7 +1475,7 @@ function updateExerciseNotesDirectly(rowIndex, value) {
     }
 
     sheetData[rowIndex][notesColIdx] = value;
-    saveAll();
+    scheduleDirectEditSave();
 }
 
 function updateSubSetCellDirectly(parentRowIndex, setIdx, headerName, value) {
@@ -1469,7 +1502,7 @@ function updateSubSetCellDirectly(parentRowIndex, setIdx, headerName, value) {
         sheetData.splice(parentRowIndex + 1 + setIdx, 0, newRow);
     }
 
-    saveAll();
+    scheduleDirectEditSave();
 }
 
 function toggleCheck(key, target, value, totalSubSets = 0) {
@@ -1652,16 +1685,16 @@ function renderGymView() {
                                     <input type="checkbox" class="${isPartiallyChecked ? 'partial-progress' : ''}" style="--check-progress:${checkProgress}%" aria-checked="${isPartiallyChecked ? 'mixed' : mainChecked ? 'true' : 'false'}" ${mainChecked ? 'checked' : ''} ${isCheckDisabled} onchange="toggleCheck(${inlineStringArgument(key)}, 'main', this.checked, ${count})">
                                 </div>
                                 <div class="col-cell nr-col">
-                                    <input type="text" class="cell-input" value="${escapeHtml(ex.nr)}" ${isReadOnlyAttr} onchange="updateCellDirectly(${ex.rowIndex}, 0, this.value)">
+                                    <input enterkeyhint="next" type="text" class="cell-input" value="${escapeHtml(ex.nr)}" ${isReadOnlyAttr} oninput="updateCellDirectly(${ex.rowIndex}, 0, this.value)">
                                 </div>
                                 <div class="col-cell name-col">
-                                    <textarea class="cell-input name-input" rows="1" ${isReadOnlyAttr} onchange="updateCellDirectly(${ex.rowIndex}, 1, this.value)">${escapeHtml(ex.name)}</textarea>
+                                    <textarea enterkeyhint="next" class="cell-input name-input" rows="1" ${isReadOnlyAttr} oninput="updateCellDirectly(${ex.rowIndex}, 1, this.value)">${escapeHtml(ex.name)}</textarea>
                                 </div>
                                 ${mainHeaders.map(h => {
                                     const cellData = ex.data[h.name] || { val: '', colIdx: h.colIdx };
                                     return `
                                         <div class="col-cell">
-                                            <input type="text" class="cell-input" value="${escapeHtml(cellData.val)}" ${isReadOnlyAttr} onchange="updateCellDirectly(${ex.rowIndex},${cellData.colIdx}, this.value)">
+                                            <input enterkeyhint="next" type="text" class="cell-input" value="${escapeHtml(cellData.val)}" ${isReadOnlyAttr} oninput="updateCellDirectly(${ex.rowIndex},${cellData.colIdx}, this.value)">
                                         </div>
                                     `;
                                 }).join('')}
@@ -1701,7 +1734,7 @@ function renderGymView() {
                                                             : (prescribedValue === null || prescribedValue === undefined || prescribedValue === 'null' ? '' : prescribedValue);
                                                         return `
                                                             <div class="exercise-set-value">
-                                                                <input type="text" class="cell-input" value="${escapeHtml(subVal)}" ${isReadOnlyAttr} placeholder="-" onchange="updateSubSetCellDirectly(${ex.rowIndex}, ${s}, ${inlineStringArgument(h.name)}, this.value)">
+                                                                <input enterkeyhint="next" type="text" class="cell-input" value="${escapeHtml(subVal)}" ${isReadOnlyAttr} placeholder="-" oninput="updateSubSetCellDirectly(${ex.rowIndex}, ${s}, ${inlineStringArgument(h.name)}, this.value)">
                                                             </div>
                                                         `;
                                                     }).join('')}
@@ -1713,7 +1746,7 @@ function renderGymView() {
                                 <p class="exercise-details-hint">Przesuń w bok, aby zobaczyć wszystkie parametry serii.</p>
                                 <label class="exercise-notes-label">
                                     <span>NOTATKI DO ĆWICZENIA</span>
-                                    <textarea class="exercise-notes-input" rows="2" placeholder="Dodaj notatki do tego ćwiczenia..." ${isReadOnlyAttr} onchange="updateExerciseNotesDirectly(${ex.rowIndex}, this.value)">${escapeHtml(exerciseNotes)}</textarea>
+                                    <textarea enterkeyhint="next" class="exercise-notes-input" rows="2" placeholder="Dodaj notatki do tego ćwiczenia..." ${isReadOnlyAttr} oninput="updateExerciseNotesDirectly(${ex.rowIndex}, this.value)">${escapeHtml(exerciseNotes)}</textarea>
                                 </label>
                             </div>` : ''}
                         `;
@@ -2111,6 +2144,32 @@ window.addEventListener('offline', () => setCloudConnectionState('offline'));
 window.addEventListener('online', () => {
     setCloudConnectionState('checking');
     loadPlansFromCloud();
+});
+
+document.addEventListener('keydown', event => {
+    if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+    const active = document.activeElement;
+    if (!active?.matches(
+        '#gymView input[type="text"], #gymView textarea, #visualEditorContainer input[type="text"], #visualEditorContainer textarea'
+    )) return;
+    event.preventDefault();
+    moveToAdjacentEditable(active, 1);
+});
+
+document.addEventListener('input', event => {
+    const control = event.target;
+    if (control?.classList?.contains('name-input')) {
+        control.style.height = 'auto';
+        control.style.height = `${control.scrollHeight + 2}px`;
+    }
+});
+
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden' && directEditSaveTimer) {
+        window.clearTimeout(directEditSaveTimer);
+        directEditSaveTimer = null;
+        saveAll();
+    }
 });
 
 document.addEventListener("DOMContentLoaded", () => {
