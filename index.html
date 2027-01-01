@@ -30,7 +30,7 @@
     <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
 
     <!-- STYL ZEWNĘTRZNY -->
-    <link rel="stylesheet" href="style.css?v=20261227-4">
+    <link rel="stylesheet" href="style.css?v=20270101-4">
 </head>
 <body>
 
@@ -198,9 +198,9 @@
             <p style="font-size:11px; color:var(--text-dim); text-align:center;">Zaloguj się kontem Supabase z uprawnieniami administratora.</p>
             <form class="trainer-auth-form" onsubmit="signInTrainer(event)">
                 <label for="trainerAuthEmail">E-mail</label>
-                <input id="trainerAuthEmail" type="email" autocomplete="username" value="j.koziarski05@wp.pl">
+                <input id="trainerAuthEmail" name="trainer-email" type="email" autocomplete="email" placeholder="Wpisz e-mail konta trenera">
                 <label for="trainerAuthPassword">Hasło</label>
-                <input id="trainerAuthPassword" type="password" autocomplete="current-password">
+                <input id="trainerAuthPassword" name="trainer-password" type="password" autocomplete="current-password" placeholder="Wpisz hasło konta trenera">
                 <div class="modal-actions">
                     <button id="trainerAuthSubmit" type="submit" class="btn btn-primary">Zaloguj</button>
                     <button type="button" class="btn" onclick="closeModals()">Zamknij</button>
@@ -258,6 +258,6 @@
         </div>
     </div>
 
-    <script src="script.js?v=20270101-3"></script>
+    <script src="script.js?v=20270101-4"></script>
 </body>
 </html>

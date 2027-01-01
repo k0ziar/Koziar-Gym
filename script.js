@@ -449,7 +449,11 @@ function secretAdminPrompt(prefilledPin = null) {
     const modal = document.getElementById('trainerAuthModal');
     if (modal) {
         modal.classList.add('active');
-        document.getElementById('trainerAuthEmail')?.focus();
+        const emailInput = document.getElementById('trainerAuthEmail');
+        const passwordInput = document.getElementById('trainerAuthPassword');
+        if (passwordInput) passwordInput.value = '';
+        if (emailInput) emailInput.value = '';
+        emailInput?.focus();
     }
 }
 
@@ -488,13 +492,31 @@ async function signInTrainer(event) {
         button.textContent = 'Logowanie...';
     }
 
-    const { data, error } = await window.sbClient.auth.signInWithPassword({ email, password });
+    let data;
+    let error;
+    try {
+        const result = await window.sbClient.auth.signInWithPassword({ email, password });
+        data = result.data;
+        error = result.error;
+    } catch (networkError) {
+        error = networkError;
+    }
+
     if (error) {
         if (button) {
             button.disabled = false;
             button.textContent = 'Zaloguj';
         }
-        alert("Nieprawidłowy e-mail lub hasło.");
+        const message = String(error.message || '').toLower();
+        if (message.includes('invalid login credentials')) {
+            alert("Nieprawidłowy e-mail lub hasło.");
+        } else if (message.includes('email not confirmed')) {
+            alert("E-mail nie został potwierdzony. Potwierdź go z wiadomości wysłanej przez Supabase.");
+        } else if (message.includes('fetch') || message.includes('network')) {
+            alert("Nie udało się połączyć z bazą. Sprawdź internet i spróbuj ponownie.");
+        } else {
+            alert("Logowanie nie powiodło się: " + (error.message || "Nieznany błąd."));
+        }
         return;
     }
 
@@ -2174,7 +2196,16 @@ function downloadTSV() {
     a.click();
 }
 
-function closeModals() { document.querySelectorAll(".modal").forEach(m => m.classList.remove("active")); }
+function closeModals() {
+    document.querySelectorAll(".modal").forEach(m => m.classList.remove("active"));
+    const passwordInput = document.getElementById('trainerAuthPassword');
+    if (passwordInput) passwordInput.value = '';
+    const submitButton = document.getElementById('trainerAuthSubmit');
+    if (submitButton) {
+        submitButton.disabled = false;
+        submitButton.textContent = 'Zaloguj';
+    }
+}
 
 function restoreLocalState() {
     if (isAdmin) return;

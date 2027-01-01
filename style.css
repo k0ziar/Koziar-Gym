@@ -1294,6 +1294,11 @@ body.editing-active .bottom-nav { display: none; }
     border-color: var(--gold);
 }
 
+.trainer-auth-form input::placeholder {
+    color: #777;
+    opacity: 1;
+}
+
 .modal-box textarea {
     width: 100%;
     height: 100px;
