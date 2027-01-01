@@ -1677,7 +1677,10 @@ function renderHistoryBar(history, isLockedClassic) {
         <div class="history-tabs">
             ${button('base', 'Plan bazowy')}
             ${button('current', `Bieżący · T${history.currentWeek}`)}
-            ${history.weeks.map(week => button(`week:${week.week}`, `Tydzień ${week.week}`)).join('')}
+            ${[...history.weeks]
+                .sort((left, right) => right.week - left.week)
+                .map(week => button(`week:${week.week}`, `Tydzień ${week.week}`))
+                .join('')}
         </div>
     `;
 }
